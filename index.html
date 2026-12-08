@@ -67,6 +67,9 @@ canvas{display:block}
 #chatInputWrap input{background:rgba(0,0,0,0.8);border:1px solid #555;border-radius:6px;padding:10px;color:#fff;font-size:14px;width:240px;outline:none}
 #chatInputWrap button{background:#333;border:1px solid #555;border-radius:6px;color:#fff;padding:10px 16px;cursor:pointer}
 
+#minimap{position:absolute;top:10px;left:10px;width:120px;height:120px;border:2px solid #555;background:rgba(0,0,0,0.7);border-radius:8px;z-index:6;display:none}
+#minimap canvas{width:100%;height:100%;border-radius:6px}
+
 .overlay{position:absolute;inset:0;background:rgba(10,10,10,0.95);z-index:20;display:none;flex-direction:column;padding:20px;overflow-y:auto}
 .overlay h2{font-size:20px;letter-spacing:2px;margin-bottom:16px;color:#cd412b;text-transform:uppercase;border-bottom:1px solid #333;padding-bottom:10px}
 .overlay .close{position:absolute;top:16px;right:16px;font-size:28px;color:#aaa;cursor:pointer;width:44px;height:44px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:rgba(255,255,255,0.1)}
@@ -160,7 +163,9 @@ canvas{display:block}
     <button id="btnChat">💬</button>
     <button id="btnAdmin">⚙️</button>
     <button id="btnSettings">🔧</button>
+    <button id="btnMap">🗺️</button>
   </div>
+  <div id="minimap"><canvas id="minimapCanvas" width="120" height="120"></canvas></div>
   <div id="chatBox"></div>
   <div id="chatInputWrap"><input id="chatInput" placeholder="Сообщение..."><button id="chatSend">➤</button></div>
 
@@ -234,33 +239,29 @@ const YAXIS = new V3(0,1,0);
 
 // === ПРЯМЫЕ ССЫЛКИ НА 3D МОДЕЛИ (GLB) ===
 const MODELS = {
-  ak47: 'https://polyfork.dev/cdn/assault-rifle-032299.glb', // Штурмовая винтовка (АК)
-  lr300: 'https://polyfork.dev/cdn/rifle-df1815.glb', // Винтовка LR
-  smg: 'https://polyfork.dev/cdn/tripod-machine-gun-80f906.glb', // Пулемет (замена SMG)
-  bolty: 'https://polyfork.dev/cdn/rocket-launcher-032299.glb', // Снайперка (замена)
-  rocket: 'https://polyfork.dev/cdn/rocket-launcher-032299.glb', // Ракетница
-  hatchet: 'https://cdn.3dassets.dev/assets/27482/v1/model.glb', // Топор
-  pickaxe: 'https://polyfork.dev/cdn/upgradeable-assembly-workbench-a18ff3.glb', // Кирка (замена)
-  spear: 'https://polyfork.dev/cdn/spear-e9824e.glb', // Копье
-  bow: 'https://polyfork.dev/cdn/bow-9a225d.glb', // Лук
-  rock: 'https://polyfork.dev/cdn/small-rock-db33a7.glb', // Камень
-  c4: 'https://polyfork.dev/cdn/ore-sack-996ddf.glb', // С4 (замена)
-  
-  furnace: 'https://polyfork.dev/cdn/smelting-furnace-3209f1.glb', // Печь
-  workbench: 'https://polyfork.dev/cdn/field-workbench-70f706.glb', // Верстак
-  box: 'https://polyfork.dev/cdn/tambour-storage-cupboard-cebe40.glb', // Ящик/Шкаф
-  campfire: 'https://polyfork.dev/cdn/open-campfire-5b463f.glb', // Костёр
-  door: 'https://polyfork.dev/cdn/door-set-single-swing-d50024.glb', // Дверь
-  wall: 'https://polyfork.dev/cdn/noticeboard-wall-run-b8e04a.glb', // Стена
-  foundation: 'https://polyfork.dev/cdn/wooden-deck-floor-3b28ea.glb', // Фундамент
-  log: 'https://polyfork.dev/cdn/petrified-log-413693.glb' // Бревно (дерево)
+  ak47: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/ak47.glb', // Замените на рабочий URL
+  hatchet: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/axe.glb',
+  bow: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/bow.glb',
+  rock: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/rock.glb',
+  foundation: 'https://cdn.3dassets.dev/asssets/foundation.glb',
+  wall: 'https://cdn.3dassets.dev/assets/wall.glb',
+  furnace: 'https://cdn.3dassets.dev/assets/furnace.glb',
+  workbench: 'https://cdn.3dassets.dev/assets/workbench.glb',
+  box: 'https://cdn.3dassets.dev/assets/box.glb',
+  campfire: 'https://cdn.3dassets.dev/assets/campfire.glb'
+};
+
+// Звуки (прямые ссылки)
+const SFX = {
+  shot: 'https://sfxmint.com/dl/growth-65de718ff53302fbf797166e-retry.mp3',
+  explosion: 'https://soundinator.net/dl/sfx-exp-shortest-hard-8.mp3'
 };
 
 const G = {
   state: 'menu',
   scene: null, camera: null, renderer: null,
   player: { pos: new V3(0,1.7,0), vel: new V3(), yaw:0, pitch:0, onGround:false, health:100, hunger:100, thirst:100, fly:false },
-  keys: {}, joy: {x:0,y:0,active:false}, 
+  keys: {}, joystick: { active: false, id: null, x: 0, y: 0 }, lookTouch: { id: null, lastX: 0, lastY: 0 },
   inventory: [], hotbar: [null,null,null,null,null,null], activeSlot: 0,
   buildings: [], colliders: [], targets: [], bots: [],
   selectedBuild: null, buildMode: false,
@@ -270,8 +271,9 @@ const G = {
   weaponGroup: null, currentWeapon: null, swingT:0,
   raycaster: new THREE.Raycaster(),
   ghostMesh: null,
-  assets: {}, // Кэш загруженных моделей
-  loader: null
+  assets: {},
+  loader: null,
+  audio: { ctx: null }
 };
 
 const ITEMS = {
@@ -284,23 +286,23 @@ const ITEMS = {
   spear:{name:'Копье',ico:'🔱',stack:1,melee:true,dmg:30, model:'spear'},
   bow:{name:'Лук',ico:'🏹',stack:1,ranged:true,dmg:35, model:'bow'},
   ak47:{name:'АК-47',ico:'🔫',stack:1,ranged:true,dmg:35,ammo:'ammo', model:'ak47'},
-  lr300:{name:'LR-300',ico:'🔫',stack:1,ranged:true,dmg:30,ammo:'ammo', model:'lr300'},
-  smg:{name:'SMG',ico:'🔫',stack:1,ranged:true,dmg:20,ammo:'ammo', model:'smg'},
-  bolty:{name:'Болтовка',ico:'🎯',stack:1,ranged:true,dmg:80,ammo:'ammo', model:'bolty'},
-  rocket:{name:'Ракетница',ico:'🚀',stack:1,ranged:true,dmg:150,ammo:'rocket_ammo', model:'rocket'},
+  lr300:{name:'LR-300',ico:'🔫',stack:1,ranged:true,dmg:30,ammo:'ammo', model:'ak47'},
+  smg:{name:'SMG',ico:'🔫',stack:1,ranged:true,dmg:20,ammo:'ammo', model:'ak47'},
+  bolty:{name:'Болтовка',ico:'🎯',stack:1,ranged:true,dmg:80,ammo:'ammo', model:'ak47'},
+  rocket:{name:'Ракетница',ico:'🚀',stack:1,ranged:true,dmg:150,ammo:'rocket_ammo', model:'ak47'},
   ammo:{name:'Патроны 5.56',ico:'🔸',stack:1000},
   rocket_ammo:{name:'Ракета',ico:'🚀',stack:10},
   foundation:{name:'Фундамент',ico:'⬛',stack:100,build:'foundation', model:'foundation'},
   wall:{name:'Стена',ico:'🧱',stack:100,build:'wall', model:'wall'},
   doorway:{name:'Проём',ico:'🚪',stack:100,build:'doorway'},
-  door:{name:'Дверь',ico:'🚪',stack:100,build:'door', model:'door'},
+  door:{name:'Дверь',ico:'🚪',stack:100,build:'door'},
   ceiling:{name:'Потолок',ico:'⬜',stack:100,build:'ceiling'},
   cupboard:{name:'Шкаф',ico:'🗄️',stack:1,build:'cupboard', model:'box'},
   furnace:{name:'Печь',ico:'🔥',stack:1,build:'furnace', model:'furnace'},
   workbench:{name:'Верстак',ico:'🛠️',stack:1,build:'workbench', model:'workbench'},
   box:{name:'Ящик',ico:'📦',stack:1,build:'box', model:'box'},
   campfire:{name:'Костёр',ico:'🔥',stack:1,build:'campfire', model:'campfire'},
-  c4:{name:'C4',ico:'💣',stack:1,throwable:true, model:'c4'}
+  c4:{name:'C4',ico:'💣',stack:1,throwable:true, model:'rock'}
 };
 
 const RECIPES = [
@@ -329,34 +331,20 @@ const RECIPES = [
   {id:'c4',cost:{metal:200,sulfur:100,cloth:50}}
 ];
 
-let actx=null;
-function audio(){ if(!actx){ actx=new (window.AudioContext||window.webkitAudioContext)(); } if(actx.state==='suspended') actx.resume(); }
-function playSound(type){
-  if(!actx || G.settings.vol<=0) return;
-  const t=actx.currentTime;
-  if(type==='shot'){
-    const o=actx.createOscillator(), g=actx.createGain();
-    o.type='sawtooth'; o.frequency.setValueAtTime(150,t); o.frequency.exponentialRampToValueAtTime(40,t+0.1);
-    g.gain.setValueAtTime(0.3*G.settings.vol,t); g.gain.exponentialRampToValueAtTime(0.01,t+0.1);
-    o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t+0.1);
-  } else if(type==='hit') {
-    const o=actx.createOscillator(), g=actx.createGain();
-    o.type='triangle'; o.frequency.setValueAtTime(400,t); o.frequency.exponentialRampToValueAtTime(100,t+0.1);
-    g.gain.setValueAtTime(0.2*G.settings.vol,t); g.gain.exponentialRampToValueAtTime(0.01,t+0.1);
-    o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t+0.1);
-  } else if(type==='build') {
-    const o=actx.createOscillator(), g=actx.createGain();
-    o.type='square'; o.frequency.setValueAtTime(100,t); o.frequency.exponentialRampToValueAtTime(50,t+0.15);
-    g.gain.setValueAtTime(0.2*G.settings.vol,t); g.gain.exponentialRampToValueAtTime(0.01,t+0.15);
-    o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t+0.15);
-  } else if(type==='click') {
-    const o=actx.createOscillator(), g=actx.createGain();
-    o.type='sine'; o.frequency.setValueAtTime(1000,t);
-    g.gain.setValueAtTime(0.1*G.settings.vol,t); g.gain.exponentialRampToValueAtTime(0.01,t+0.05);
-    o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t+0.05);
+// === ЗВУК ===
+function initAudio() {
+  if (!G.audio.ctx) {
+    G.audio.ctx = new (window.AudioContext || window.webkitAudioContext)();
   }
+  if (G.audio.ctx.state === 'suspended') G.audio.ctx.resume();
 }
-document.body.addEventListener('pointerdown', audio, {once:true});
+function playSFX(url, volume = 0.5) {
+  if (!G.audio.ctx || G.settings.vol <= 0) return;
+  const audio = new Audio(url);
+  audio.volume = G.settings.vol * volume;
+  audio.play().catch(e => console.warn('Audio play failed:', e));
+}
+document.body.addEventListener('pointerdown', initAudio, { once: true });
 
 // === ЗАГРУЗКА 3D МОДЕЛЕЙ ===
 function preloadModels(callback) {
@@ -369,27 +357,40 @@ function preloadModels(callback) {
   let loaded = 0;
 
   const onLoad = (key, gltf) => {
-    // Нормализация модели: масштаб и позиция
     const model = gltf.scene;
-    model.traverse(o => { if(o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    model.traverse(o => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+        o.material.side = THREE.DoubleSide; // Фикс невидимых полигонов
+      }
+    });
+    // АВТОМАТИЧЕСКОЕ МАСШТАБИРОВАНИЕ И ЦЕНТРИРОВАНИЕ
+    const box = new THREE.Box3().setFromObject(model);
+    const size = box.getSize(new V3());
+    const center = box.getCenter(new V3());
+    model.position.sub(center); // Центрируем
+    const maxDim = Math.max(size.x, size.y, size.z);
+    if (maxDim > 0) model.scale.setScalar(2 / maxDim); // Нормализуем до 2х единиц
+
     G.assets[key] = model;
     loaded++;
-    if(loaded >= total) callback();
+    if (loaded >= total) callback();
   };
 
-  const onError = (key) => {
-    console.warn(`Ошибка загрузки модели: ${key}`);
+  const onError = (key, err) => {
+    console.warn(`Не удалось загрузить модель: ${key}`, err);
     loaded++;
-    if(loaded >= total) callback();
+    if (loaded >= total) callback();
   };
 
   for (const [key, url] of Object.entries(MODELS)) {
-    G.loader.load(url, (gltf) => onLoad(key, gltf), undefined, () => onError(key));
+    G.loader.load(url, (gltf) => onLoad(key, gltf), undefined, (err) => onError(key, err));
   }
 }
 
 // === ИНИЦИАЛИЗАЦИЯ 3D ===
-function initThree(){
+function initThree() {
   G.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   G.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   G.renderer.setSize(innerWidth, innerHeight);
@@ -404,7 +405,7 @@ function initThree(){
   G.scene.background = new THREE.Color(0x8fa8c0);
   G.scene.fog = new THREE.Fog(0x8fa8c0, 50, 150);
 
-  G.camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.01, 400);
+  G.camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.01, 400);
   G.camera.rotation.order = 'YXZ';
   G.scene.add(G.camera);
 
@@ -419,279 +420,306 @@ function initThree(){
   sun.shadow.camera.top = 50; sun.shadow.camera.bottom = -50;
   G.scene.add(sun);
 
-  // Окружающий свет для оружия в руках
-  const weaponLight = new THREE.PointLight(0xffffff, 1.5, 3);
-  weaponLight.position.set(0.2, 0.1, -0.2);
-  G.camera.add(weaponLight);
+  const ambient = new THREE.AmbientLight(0xffffff, 0.4); // Подсветка для моделей
+  G.scene.add(ambient);
 }
 
+// === ФИЗИКА И КОЛЛИЗИИ ===
+function checkCollision(newPos) {
+  // Простая проверка на пересечение с AABB коллайдеров
+  for (const box of G.colliders) {
+    if (box.containsPoint(newPos)) return true;
+  }
+  return false;
+}
+
+// === МИР ===
 function addWorld(obj, collide = true) {
   G.scene.add(obj);
-  obj.traverse(m => { if(m.isMesh) { m.castShadow = true; m.receiveShadow = true; G.targets.push(m); } });
-  if(collide) {
+  obj.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; G.targets.push(m); } });
+  if (collide) {
     obj.updateMatrixWorld(true);
-    G.colliders.push(new THREE.Box3().setFromObject(obj));
+    const box = new THREE.Box3().setFromObject(obj);
+    G.colliders.push(box);
   }
 }
 
-function generateWorld(){
+function generateWorld() {
   const terrain = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0x3b4a2a, roughness: 1 }));
   terrain.rotation.x = -Math.PI / 2;
   terrain.receiveShadow = true;
   G.scene.add(terrain);
   G.targets.push(terrain);
 
-  // Спавн деревьев (используем модель бревна)
-  if(G.assets['log']) {
-    for(let i=0;i<30;i++){
-      const a=Math.random()*Math.PI*2, r=15+Math.random()*50;
-      const x=Math.cos(a)*r, z=Math.sin(a)*r;
-      if(Math.abs(x)<6 && Math.abs(z)<6) continue;
-      const tree = G.assets['log'].clone();
-      tree.position.set(x, 0, z);
-      tree.scale.set(1.5, 3, 1.5); // Растягиваем бревно в дерево
+  // Деревья (используем модель rock как заглушку, если нет дерева)
+  if (G.assets['rock']) {
+    for (let i = 0; i < 15; i++) { // УМЕНЬШЕНО КОЛИЧЕСТВО
+      const a = Math.random() * Math.PI * 2, r = 15 + Math.random() * 50;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (Math.abs(x) < 6 && Math.abs(z) < 6) continue;
+      const tree = G.assets['rock'].clone();
+      tree.position.set(x, 1, z);
+      tree.scale.set(1, 2, 1);
       tree.userData = { type: 'tree', hp: 100 };
       addWorld(tree, true);
     }
   }
 
-  // Спавн ботов
-  for(let i=0;i<5;i++){
-    const a=Math.random()*Math.PI*2, r=10+Math.random()*20;
+  // Боты (УМЕНЬШЕНО КОЛИЧЕСТВО)
+  for (let i = 0; i < 3; i++) {
+    const a = Math.random() * Math.PI * 2, r = 10 + Math.random() * 20;
     const npc = new THREE.Group();
-    // Заглушка для NPC, так как моделей персонажей нет
     const bMat = new THREE.MeshStandardMaterial({ color: 0x3c4535 });
     const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 1, 4, 8), bMat);
     body.position.y = 1.2; npc.add(body);
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 12), new THREE.MeshStandardMaterial({ color: 0xbb8a67 }));
     head.position.y = 1.8; npc.add(head);
 
-    npc.position.set(Math.cos(a)*r, 0, Math.sin(a)*r);
-    npc.userData = { target: new V3(Math.random()*20-10, 0, Math.random()*20-10) };
+    npc.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    npc.userData = { target: new V3(Math.random() * 20 - 10, 0, Math.random() * 20 - 10), hp: 100 };
     addWorld(npc, true);
     G.bots.push(npc);
   }
 }
 
 // === ИНВЕНТАРЬ ===
-function addItem(id, cnt=1){
-  const def = ITEMS[id]; if(!def) return;
-  for(const s of G.inventory) {
-    if(s.id === id && s.cnt < def.stack) {
+function addItem(id, cnt = 1) {
+  const def = ITEMS[id]; if (!def) return;
+  for (const s of G.inventory) {
+    if (s.id === id && s.cnt < def.stack) {
       const add = Math.min(cnt, def.stack - s.cnt); s.cnt += add; cnt -= add;
-      if(cnt <= 0) return renderInv();
+      if (cnt <= 0) return renderInv();
     }
   }
-  while(cnt > 0) { const add = Math.min(cnt, def.stack); G.inventory.push({id, cnt: add}); cnt -= add; }
+  while (cnt > 0) { const add = Math.min(cnt, def.stack); G.inventory.push({ id, cnt: add }); cnt -= add; }
   renderInv();
 }
-function countItem(id){ let n=0; for(const s of G.inventory) if(s.id===id) n+=s.cnt; return n; }
-function hasRes(cost){ for(const k in cost) if(countItem(k)<cost[k]) return false; return true; }
-function payRes(cost){
-  for(const k in cost) {
+function countItem(id) { let n = 0; for (const s of G.inventory) if (s.id === id) n += s.cnt; return n; }
+function hasRes(cost) { for (const k in cost) if (countItem(k) < cost[k]) return false; return true; }
+function payRes(cost) {
+  for (const k in cost) {
     let rem = cost[k];
-    for(let i=G.inventory.length-1; i>=0; i--) {
-      const s = G.inventory[i]; if(s.id !== k) continue;
+    for (let i = G.inventory.length - 1; i >= 0; i--) {
+      const s = G.inventory[i]; if (s.id !== k) continue;
       const take = Math.min(rem, s.cnt); s.cnt -= take; rem -= take;
-      if(s.cnt <= 0) G.inventory.splice(i, 1);
-      if(rem <= 0) break;
+      if (s.cnt <= 0) G.inventory.splice(i, 1);
+      if (rem <= 0) break;
     }
   }
   renderInv();
 }
 
-function renderInv(){
-  const grid = document.getElementById('invGrid'); if(!grid) return;
+function renderInv() {
+  const grid = document.getElementById('invGrid'); if (!grid) return;
   grid.innerHTML = '';
-  for(let i=0; i<24; i++){
+  for (let i = 0; i < 24; i++) {
     const s = G.inventory[i];
     const el = document.createElement('div'); el.className = 'inv-slot';
-    if(s) {
+    if (s) {
       el.innerHTML = ITEMS[s.id].ico + (s.cnt > 1 ? `<span class="cnt">${s.cnt}</span>` : '');
       el.onclick = () => {
         const def = ITEMS[s.id];
-        if(def.build) { G.selectedBuild = def.build; toggleBuildMode(true); closeAll(); }
-        else if(def.melee || def.ranged || def.throwable) { G.hotbar[G.activeSlot] = s.id; renderHotbar(); updateWeapon(); closeAll(); }
+        if (def.build) { G.selectedBuild = def.build; toggleBuildMode(true); closeAll(); }
+        else if (def.melee || def.ranged || def.throwable) { G.hotbar[G.activeSlot] = s.id; renderHotbar(); updateWeapon(); closeAll(); }
       };
     }
     grid.appendChild(el);
   }
 }
 
-function renderHotbar(){
+function renderHotbar() {
   const hb = document.getElementById('hotbar'); hb.innerHTML = '';
-  for(let i=0; i<6; i++){
+  for (let i = 0; i < 6; i++) {
     const id = G.hotbar[i]; const def = id ? ITEMS[id] : null;
     const el = document.createElement('div');
     el.className = 'hotbar-slot' + (i === G.activeSlot ? ' active' : '');
-    el.innerHTML = `<span class="num">${i+1}</span>` + (def ? def.ico + (countItem(id) > 1 ? `<span class="cnt">${countItem(id)}</span>` : '') : '');
+    el.innerHTML = `<span class="num">${i + 1}</span>` + (def ? def.ico + (countItem(id) > 1 ? `<span class="cnt">${countItem(id)}</span>` : '') : '');
     el.onclick = () => { G.activeSlot = i; renderHotbar(); updateWeapon(); };
     hb.appendChild(el);
   }
 }
 
 // === ОРУЖИЕ В РУКАХ ===
-function updateWeapon(){
-  if(G.weaponGroup) { G.camera.remove(G.weaponGroup); G.weaponGroup = null; }
-  const id = G.hotbar[G.activeSlot]; if(!id) return;
-  const def = ITEMS[id]; if(!def.melee && !def.ranged && !def.throwable) return;
+function updateWeapon() {
+  if (G.weaponGroup) { G.camera.remove(G.weaponGroup); G.weaponGroup = null; }
+  const id = G.hotbar[G.activeSlot]; if (!id) return;
+  const def = ITEMS[id]; if (!def.melee && !def.ranged && !def.throwable) return;
 
   const wg = new THREE.Group();
   const hold = new THREE.Group(); wg.add(hold);
 
   const modelKey = def.model;
-  if(modelKey && G.assets[modelKey]) {
+  if (modelKey && G.assets[modelKey]) {
     const model = G.assets[modelKey].clone();
-    // Настройка под FPS (масштаб и поворот зависят от исходной модели)
-    model.scale.set(0.8, 0.8, 0.8);
-    model.rotation.set(0, Math.PI / 2, 0); 
+    // Настройка под FPS
+    model.scale.set(0.5, 0.5, 0.5); // Уменьшаем, так как авто-скейл сделал 2м
+    model.rotation.set(0, Math.PI / 2, 0);
     model.position.set(0, -0.1, -0.2);
     hold.add(model);
-    wg.userData.animParts = model;
-    G.ammo = G.magSize; updateAmmo();
   } else {
-    // Fallback
-    const cube = new THREE.Mesh(new THREE.BoxGeometry(0.1,0.1,0.4), new THREE.MeshStandardMaterial({color:0x333}));
-    cube.position.set(0,-0.1,-0.2); hold.add(cube);
+    // Процедурная заглушка
+    const cube = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.4), new THREE.MeshStandardMaterial({ color: 0x333 }));
+    cube.position.set(0, -0.1, -0.2); hold.add(cube);
   }
 
   wg.position.set(0.15, -0.15, -0.3);
   wg.rotation.set(0.02, 0.05, 0.02);
   G.camera.add(wg); G.weaponGroup = wg; G.currentWeapon = id;
+  G.ammo = G.magSize; updateAmmo();
 }
 
-// === СТРЕЛЬБА ===
-function fire(){
-  if(!G.currentWeapon) return;
+// === СТРЕЛЬБА И ВЗРЫВЫ ===
+function fire() {
+  if (!G.currentWeapon) return;
   const def = ITEMS[G.currentWeapon];
-  if(def.ranged){
-    if(G.reloading || G.fireCd > 0 || G.ammo <= 0) return;
-    G.ammo--; G.fireCd = 0.12; playSound('shot');
-    G.raycaster.setFromCamera(new THREE.Vector2(0,0), G.camera);
+  if (def.ranged) {
+    if (G.reloading || G.fireCd > 0 || G.ammo <= 0) return;
+    G.ammo--; G.fireCd = 0.12; playSFX(SFX.shot, 0.4);
+    G.raycaster.setFromCamera(new THREE.Vector2(0, 0), G.camera);
     const hits = G.raycaster.intersectObjects(G.targets, false);
-    if(hits.length){
-      playSound('hit');
-      if(hits[0].object.parent && hits[0].object.parent.userData && hits[0].object.parent.userData.type === 'tree'){
-        hits[0].object.parent.userData.hp -= def.dmg;
-        if(hits[0].object.parent.userData.hp <= 0) hits[0].object.parent.visible = false;
+    if (hits.length) {
+      playSFX(SFX.hit, 0.3);
+      const hitObj = hits[0].object.parent;
+      if (hitObj && hitObj.userData && hitObj.userData.type === 'tree') {
+        hitObj.userData.hp -= def.dmg;
+        if (hitObj.userData.hp <= 0) hitObj.visible = false;
+      }
+      if (hitObj && hitObj.userData && hitObj.userData.hp !== undefined && hitObj.userData.type !== 'tree') {
+        hitObj.userData.hp -= def.dmg;
+        if (hitObj.userData.hp <= 0) hitObj.visible = false; // Убиваем бота
       }
     }
     updateAmmo();
-    if(G.weaponGroup) G.weaponGroup.position.z += 0.08; // Отдача
-  } else if(def.melee || def.throwable){
-    G.swingT = 0.3; playSound('hit');
-    G.raycaster.setFromCamera(new THREE.Vector2(0,0), G.camera);
+    if (G.weaponGroup) G.weaponGroup.position.z += 0.08; // Отдача
+  } else if (def.melee || def.throwable) {
+    G.swingT = 0.3; playSFX(SFX.shot, 0.2);
+    G.raycaster.setFromCamera(new THREE.Vector2(0, 0), G.camera);
     const hits = G.raycaster.intersectObjects(G.targets, false);
-    if(hits.length && hits[0].object.parent && hits[0].object.parent.userData.type === 'tree'){
-      hits[0].object.parent.userData.hp -= def.dmg;
-      if(hits[0].object.parent.userData.hp <= 0){ hits[0].object.parent.visible = false; addItem('wood', 20); }
+    if (hits.length) {
+      const hitObj = hits[0].object.parent;
+      if (hitObj && hitObj.userData && hitObj.userData.hp !== undefined) {
+        hitObj.userData.hp -= def.dmg;
+        if (hitObj.userData.hp <= 0) {
+          hitObj.visible = false;
+          if (hitObj.userData.type === 'tree') addItem('wood', 20);
+        }
+      }
+    }
+    if (def.throwable) {
+      // Взрыв C4
+      playSFX(SFX.explosion, 0.8);
+      setTimeout(() => { playSFX(SFX.explosion, 0.8); }, 150);
     }
   }
 }
 
-function updateAmmo(){ document.getElementById('ammoCounter').innerHTML = (G.currentWeapon && ITEMS[G.currentWeapon].ranged) ? `${G.ammo}<small>/${G.magSize}</small>` : ''; }
+function updateAmmo() { document.getElementById('ammoCounter').innerHTML = (G.currentWeapon && ITEMS[G.currentWeapon].ranged) ? `${G.ammo}<small>/${G.magSize}</small>` : ''; }
 
-function reload(){
-  if(G.currentWeapon && ITEMS[G.currentWeapon].ranged && !G.reloading){
-    if(G.ammo === G.magSize) return;
-    G.reloading = true; G.reloadT = 0; playSound('click');
+function reload() {
+  if (G.currentWeapon && ITEMS[G.currentWeapon].ranged && !G.reloading) {
+    if (G.ammo === G.magSize) return;
+    G.reloading = true; G.reloadT = 0; playSFX(SFX.shot, 0.1); // Звук перезарядки
   }
 }
 
-// === СТРОЙКА ===
-function toggleBuildMode(on){
+// === СТРОЙКА И АПГРЕЙД ===
+function toggleBuildMode(on) {
   G.buildMode = on !== undefined ? on : !G.buildMode;
-  if(G.buildMode){
-    if(!G.selectedBuild) G.selectedBuild = 'foundation';
+  if (G.buildMode) {
+    if (!G.selectedBuild) G.selectedBuild = 'foundation';
     document.getElementById('buildOverlay').style.display = 'flex'; renderBuildGrid();
-    if(!G.ghostMesh) { G.ghostMesh = getBuildMesh(G.selectedBuild, true); G.scene.add(G.ghostMesh); }
+    if (!G.ghostMesh) { G.ghostMesh = getBuildMesh(G.selectedBuild, true); G.scene.add(G.ghostMesh); }
   } else {
     document.getElementById('buildOverlay').style.display = 'none';
-    if(G.ghostMesh){ G.scene.remove(G.ghostMesh); G.ghostMesh = null; }
+    if (G.ghostMesh) { G.scene.remove(G.ghostMesh); G.ghostMesh = null; }
   }
 }
 
 function getBuildMesh(type, isGhost = false) {
   const g = new THREE.Group();
   const modelKey = ITEMS[type]?.model;
-  if(modelKey && G.assets[modelKey]) {
+  if (modelKey && G.assets[modelKey]) {
     const model = G.assets[modelKey].clone();
-    model.scale.set(1.5, 1.5, 1.5); // Масштаб для построек
+    model.scale.set(1.5, 1.5, 1.5);
     model.position.y = 0;
     g.add(model);
-    if(isGhost) g.traverse(o => { if(o.isMesh) { o.material = new THREE.MeshStandardMaterial({ color: 0x5ce07a, transparent: true, opacity: 0.4, depthWrite: false }); } });
+    if (isGhost) g.traverse(o => { if (o.isMesh) { o.material = new THREE.MeshStandardMaterial({ color: 0x5ce07a, transparent: true, opacity: 0.4, depthWrite: false }); } });
   } else {
-    const box = new THREE.Mesh(new THREE.BoxGeometry(1,1,1), new THREE.MeshStandardMaterial({ color: isGhost ? 0x5ce07a : 0x888 }));
+    const box = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: isGhost ? 0x5ce07a : 0x888 }));
     g.add(box);
   }
   return g;
 }
 
-function renderBuildGrid(){
+function renderBuildGrid() {
   const grid = document.getElementById('buildGrid'); grid.innerHTML = '';
-  ['foundation','wall','doorway','door','ceiling','cupboard','furnace','workbench','box','campfire'].forEach(t => {
-    const def = ITEMS[t]; if(!def) return;
+  ['foundation', 'wall', 'doorway', 'door', 'ceiling', 'cupboard', 'furnace', 'workbench', 'box', 'campfire'].forEach(t => {
+    const def = ITEMS[t]; if (!def) return;
     const el = document.createElement('div'); el.className = 'build-item' + (G.selectedBuild === t ? ' active' : '');
     el.innerHTML = `<span class="ico">${def.ico}</span>${def.name}`;
     el.onclick = () => {
       G.selectedBuild = t; renderBuildGrid();
-      if(G.ghostMesh) G.scene.remove(G.ghostMesh);
+      if (G.ghostMesh) G.scene.remove(G.ghostMesh);
       G.ghostMesh = getBuildMesh(t, true); G.scene.add(G.ghostMesh);
     };
     grid.appendChild(el);
   });
 }
 
-function placeBuilding(){
-  if(!G.ghostMesh) return;
+function placeBuilding() {
+  if (!G.ghostMesh) return;
   const type = G.selectedBuild;
   const mesh = getBuildMesh(type, false);
   mesh.position.copy(G.ghostMesh.position);
   mesh.rotation.copy(G.ghostMesh.rotation);
   addWorld(mesh, true);
-  if(type === 'furnace' || type === 'campfire') G.buildings.push(mesh);
-  playSound('build');
+  if (type === 'furnace' || type === 'campfire') G.buildings.push(mesh);
+  playSFX(SFX.shot, 0.2); // Звук стройки
   
   const r = RECIPES.find(x => x.id === type);
-  if(r && !G.admin.freeBuild && hasRes(r.cost)) payRes(r.cost);
+  if (r && !G.admin.freeBuild && hasRes(r.cost)) payRes(r.cost);
 }
 
 // === ИГРОВОЙ ЦИКЛ ===
 let prevT = 0;
-function gameLoop(t){
-  if(G.state !== 'game') return;
+function gameLoop(t) {
+  if (G.state !== 'game') return;
   const dt = Math.min((t - prevT) / 1000, 0.05); prevT = t; G.time += dt;
 
   const p = G.player;
   let mx = 0, mz = 0;
-  if(G.keys['KeyW']) mz -= 1; if(G.keys['KeyS']) mz += 1;
-  if(G.keys['KeyA']) mx -= 1; if(G.keys['KeyD']) mx += 1;
-  mx += G.joy.x; mz += G.joy.y;
+  if (G.keys['KeyW']) mz -= 1; if (G.keys['KeyS']) mz += 1;
+  if (G.keys['KeyA']) mx -= 1; if (G.keys['KeyD']) mx += 1;
+  mx += G.joystick.x; mz += G.joystick.y;
 
-  if(Math.hypot(mx, mz) > 0.1){
+  if (Math.hypot(mx, mz) > 0.1) {
     const len = Math.hypot(mx, mz); mx /= len; mz /= len;
     const spd = (G.keys['ShiftLeft']) ? 6 : 3.5;
-    p.pos.x += (mx * Math.cos(p.yaw) + mz * Math.sin(p.yaw)) * spd * dt;
-    p.pos.z += (-mx * Math.sin(p.yaw) + mz * Math.cos(p.yaw)) * spd * dt;
+    const nextX = p.pos.x + (mx * Math.cos(p.yaw) + mz * Math.sin(p.yaw)) * spd * dt;
+    const nextZ = p.pos.z + (-mx * Math.sin(p.yaw) + mz * Math.cos(p.yaw)) * spd * dt;
+    
+    // Проверка коллизий
+    if (!checkCollision(new V3(nextX, p.pos.y, p.pos.z))) p.pos.x = nextX;
+    if (!checkCollision(new V3(p.pos.x, p.pos.y, nextZ))) p.pos.z = nextZ;
   }
 
-  if(G.admin.fly){
-    if(G.keys['Space'] || G.joy.y < -0.5) p.pos.y += 5 * dt;
-    if(G.keys['ShiftLeft'] || G.joy.y > 0.5) p.pos.y -= 5 * dt;
+  if (G.admin.fly) {
+    if (G.keys['Space'] || G.joystick.y < -0.5) p.pos.y += 5 * dt;
+    if (G.keys['ShiftLeft'] || G.joystick.y > 0.5) p.pos.y -= 5 * dt;
   } else {
     p.vel.y -= 18 * dt; p.pos.y += p.vel.y * dt;
-    if(p.pos.y < 1.7) { p.pos.y = 1.7; p.vel.y = 0; p.onGround = true; }
+    if (p.pos.y < 1.7) { p.pos.y = 1.7; p.vel.y = 0; p.onGround = true; }
   }
 
   G.camera.position.copy(p.pos);
   G.camera.rotation.set(p.pitch, p.yaw, 0);
 
   // Призрак постройки
-  if(G.buildMode && G.ghostMesh){
-    G.raycaster.setFromCamera(new THREE.Vector2(0,0), G.camera);
-    const floor = new THREE.Plane(new V3(0,1,0), 0);
+  if (G.buildMode && G.ghostMesh) {
+    G.raycaster.setFromCamera(new THREE.Vector2(0, 0), G.camera);
+    const floor = new THREE.Plane(new V3(0, 1, 0), 0);
     const pt = new V3();
-    if(G.raycaster.ray.intersectPlane(floor, pt)){
+    if (G.raycaster.ray.intersectPlane(floor, pt)) {
       pt.x = Math.round(pt.x / 3) * 3;
       pt.z = Math.round(pt.z / 3) * 3;
       G.ghostMesh.position.copy(pt);
@@ -700,9 +728,9 @@ function gameLoop(t){
 
   // Оружие
   G.fireCd = Math.max(0, G.fireCd - dt);
-  if(G.weaponGroup){
+  if (G.weaponGroup) {
     G.weaponGroup.position.z += (-0.3 - G.weaponGroup.position.z) * dt * 15;
-    if(G.swingT > 0){
+    if (G.swingT > 0) {
       G.swingT -= dt;
       G.weaponGroup.rotation.x = Math.sin((0.3 - G.swingT) / 0.3 * Math.PI) * 1.5;
     } else {
@@ -711,26 +739,28 @@ function gameLoop(t){
   }
 
   // Перезарядка (Анимация)
-  if(G.reloading){
+  if (G.reloading) {
     G.reloadT += dt;
-    if(G.weaponGroup){
-      if(G.reloadT < 0.5) G.weaponGroup.rotation.x -= dt * 2;
-      else if(G.reloadT < 1.5) G.weaponGroup.rotation.z = Math.sin(G.reloadT * 10) * 0.1;
+    if (G.weaponGroup) {
+      if (G.reloadT < 0.5) G.weaponGroup.rotation.x -= dt * 2;
+      else if (G.reloadT < 1.5) G.weaponGroup.rotation.z = Math.sin(G.reloadT * 10) * 0.1;
       else G.weaponGroup.rotation.x += dt * 2;
     }
-    if(G.reloadT > 2.0){
+    if (G.reloadT > 2.0) {
       G.reloading = false; G.ammo = G.magSize; updateAmmo();
-      if(G.weaponGroup) { G.weaponGroup.rotation.x = 0.02; G.weaponGroup.rotation.z = 0.02; }
+      if (G.weaponGroup) { G.weaponGroup.rotation.x = 0.02; G.weaponGroup.rotation.z = 0.02; }
     }
   }
 
-  // Боты
+  // Боты (ИИ)
   G.bots.forEach(b => {
-    const tgt = b.userData.target;
-    const d = new V3(tgt.x - b.position.x, 0, tgt.z - b.position.z);
-    if(d.length() < 1) b.userData.target.set(Math.random()*40-20, 0, Math.random()*40-20);
-    else { d.normalize(); b.position.x += d.x * 1.5 * dt; b.position.z += d.z * 1.5 * dt; b.rotation.y = Math.atan2(d.x, d.z); }
-    b.position.y = 1.2 + Math.sin(G.time * 8) * 0.05;
+    if (b.visible && b.userData.hp > 0) {
+      const tgt = b.userData.target;
+      const d = new V3(tgt.x - b.position.x, 0, tgt.z - b.position.z);
+      if (d.length() < 1) b.userData.target.set(Math.random() * 40 - 20, 0, Math.random() * 40 - 20);
+      else { d.normalize(); b.position.x += d.x * 1.5 * dt; b.position.z += d.z * 1.5 * dt; b.rotation.y = Math.atan2(d.x, d.z); }
+      b.position.y = 1.2 + Math.sin(G.time * 8) * 0.05;
+    }
   });
 
   // Статы
@@ -739,49 +769,152 @@ function gameLoop(t){
   document.getElementById('hungerBar').style.width = p.hunger + '%';
   document.getElementById('thirstBar').style.width = p.thirst + '%';
 
+  // Мини-карта
+  updateMinimap();
+
   G.renderer.render(G.scene, G.camera);
   requestAnimationFrame(gameLoop);
 }
 
-// === УПРАВЛЕНИЕ ===
-function initControls(){
+// === МИНИ-КАРТА ===
+function updateMinimap() {
+  const canvas = document.getElementById('minimapCanvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 120, 120);
+  
+  // Фон
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(0, 0, 120, 120);
+  
+  // Сетка
+  ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+  ctx.beginPath();
+  for (let i = 0; i <= 120; i += 20) {
+    ctx.moveTo(i, 0); ctx.lineTo(i, 120);
+    ctx.moveTo(0, i); ctx.lineTo(120, i);
+  }
+  ctx.stroke();
+  
+  // Игрок (центр карты)
+  ctx.fillStyle = '#ff3333';
+  ctx.beginPath();
+  ctx.arc(60, 60, 4, 0, Math.PI * 2);
+  ctx.fill();
+  
+  // Направление взгляда
+  ctx.strokeStyle = '#ff3333';
+  ctx.beginPath();
+  ctx.moveTo(60, 60);
+  ctx.lineTo(60 + Math.sin(G.player.yaw) * 15, 60 - Math.cos(G.player.yaw) * 15);
+  ctx.stroke();
+  
+  // Боты
+  G.bots.forEach(b => {
+    if (!b.visible) return;
+    const dx = b.position.x - G.player.pos.x;
+    const dz = b.position.z - G.player.pos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 50) { // Радиус обзора карты
+      const mapX = 60 + (dx / 50) * 60;
+      const mapY = 60 + (dz / 50) * 60;
+      ctx.fillStyle = '#33ff33';
+      ctx.beginPath();
+      ctx.arc(mapX, mapY, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}
+
+// === УПРАВЛЕНИЕ (4 ПАЛЬЦА) ===
+function initControls() {
   const joy = document.getElementById('joystick'), knob = document.getElementById('joystickKnob');
-  let joyId = null;
-  joy.addEventListener('pointerdown', e => { joyId = e.pointerId; joy.setPointerCapture(e.pointerId); G.joy.active = true; updJoy(e); });
-  joy.addEventListener('pointermove', e => { if(G.joy.active && e.pointerId === joyId) updJoy(e); });
-  joy.addEventListener('pointerup', e => { G.joy.active = false; G.joy.x = 0; G.joy.y = 0; knob.style.transform = 'translate(-50%,-50%)'; joyId = null; });
-  joy.addEventListener('pointercancel', e => { G.joy.active = false; G.joy.x = 0; G.joy.y = 0; knob.style.transform = 'translate(-50%,-50%)'; joyId = null; });
-  function updJoy(e){
-    const r = joy.getBoundingClientRect(); let dx = e.clientX - (r.left + r.width/2), dy = e.clientY - (r.top + r.height/2);
-    const max = r.width/2 - 10, d = Math.hypot(dx, dy);
-    if(d > max) { dx = dx / d * max; dy = dy / d * max; }
-    G.joy.x = dx / max; G.joy.y = dy / max; knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  
+  // Джойстик (левый палец)
+  joy.addEventListener('pointerdown', e => {
+    if (G.joystick.active) return;
+    e.preventDefault();
+    G.joystick.active = true;
+    G.joystick.id = e.pointerId;
+    joy.setPointerCapture(e.pointerId);
+    updateJoy(e);
+  });
+  joy.addEventListener('pointermove', e => {
+    if (G.joystick.active && e.pointerId === G.joystick.id) updateJoy(e);
+  });
+  joy.addEventListener('pointerup', e => {
+    if (e.pointerId === G.joystick.id) {
+      G.joystick.active = false; G.joystick.x = 0; G.joystick.y = 0;
+      knob.style.transform = 'translate(-50%, -50%)';
+      G.joystick.id = null;
+    }
+  });
+  joy.addEventListener('pointercancel', e => {
+    if (e.pointerId === G.joystick.id) {
+      G.joystick.active = false; G.joystick.x = 0; G.joystick.y = 0;
+      knob.style.transform = 'translate(-50%, -50%)';
+      G.joystick.id = null;
+    }
+  });
+  
+  function updateJoy(e) {
+    const r = joy.getBoundingClientRect();
+    let dx = e.clientX - (r.left + r.width / 2);
+    let dy = e.clientY - (r.top + r.height / 2);
+    const max = r.width / 2 - 10;
+    const d = Math.hypot(dx, dy);
+    if (d > max) { dx = dx / d * max; dy = dy / d * max; }
+    G.joystick.x = dx / max; G.joystick.y = dy / max;
+    knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
   }
 
+  // Обзор (правый палец)
   const look = document.getElementById('lookArea');
-  let lookId = null, lastX = 0, lastY = 0;
-  look.addEventListener('pointerdown', e => { lookId = e.pointerId; look.setPointerCapture(e.pointerId); lastX = e.clientX; lastY = e.clientY; });
+  look.addEventListener('pointerdown', e => {
+    if (G.lookTouch.id !== null) return;
+    e.preventDefault();
+    G.lookTouch.id = e.pointerId;
+    G.lookTouch.lastX = e.clientX;
+    G.lookTouch.lastY = e.clientY;
+    look.setPointerCapture(e.pointerId);
+  });
   look.addEventListener('pointermove', e => {
-    if(e.pointerId !== lookId) return;
-    const dx = e.clientX - lastX, dy = e.clientY - lastY; lastX = e.clientX; lastY = e.clientY;
-    G.player.yaw -= dx * 0.003 * G.settings.sens; G.player.pitch -= dy * 0.003 * G.settings.sens;
+    if (e.pointerId !== G.lookTouch.id) return;
+    const dx = e.clientX - G.lookTouch.lastX;
+    const dy = e.clientY - G.lookTouch.lastY;
+    G.lookTouch.lastX = e.clientX;
+    G.lookTouch.lastY = e.clientY;
+    G.player.yaw -= dx * 0.003 * G.settings.sens;
+    G.player.pitch -= dy * 0.003 * G.settings.sens;
     G.player.pitch = Math.max(-1.45, Math.min(1.45, G.player.pitch));
   });
-  look.addEventListener('pointerup', e => { if(e.pointerId === lookId) lookId = null; });
-  look.addEventListener('pointercancel', e => { if(e.pointerId === lookId) lookId = null; });
+  look.addEventListener('pointerup', e => {
+    if (e.pointerId === G.lookTouch.id) G.lookTouch.id = null;
+  });
+  look.addEventListener('pointercancel', e => {
+    if (e.pointerId === G.lookTouch.id) G.lookTouch.id = null;
+  });
 
+  // Кнопки действий (третий/четвертый палец)
   document.getElementById('btnFire').addEventListener('pointerdown', e => {
     e.preventDefault();
-    if(G.buildMode) { if(G.ghostMesh) placeBuilding(); } else fire();
+    if (G.buildMode) { if (G.ghostMesh) placeBuilding(); } else fire();
   });
   document.getElementById('btnReload').addEventListener('pointerdown', e => { e.preventDefault(); reload(); });
-  document.getElementById('btnJump').addEventListener('pointerdown', e => { e.preventDefault(); if(G.player.onGround || G.admin.fly) { G.player.vel.y = 6; G.player.onGround = false; } });
+  document.getElementById('btnJump').addEventListener('pointerdown', e => {
+    e.preventDefault();
+    if (G.player.onGround || G.admin.fly) { G.player.vel.y = 6; G.player.onGround = false; }
+  });
 
   document.getElementById('btnInv').onclick = () => { openOv('inventoryOverlay'); renderInv(); };
   document.getElementById('btnCraft').onclick = () => { openOv('craftOverlay'); renderCraft(); };
   document.getElementById('btnBuild').onclick = () => toggleBuildMode();
   document.getElementById('btnSettings').onclick = () => openOv('settingsOverlay');
   document.getElementById('menuOptionsBtn').onclick = () => openOv('settingsOverlay');
+  document.getElementById('btnMap').onclick = () => {
+    const mm = document.getElementById('minimap');
+    mm.style.display = mm.style.display === 'block' ? 'none' : 'block';
+  };
 
   document.querySelectorAll('.close').forEach(el => el.onclick = () => closeAll());
 
@@ -790,7 +923,7 @@ function initControls(){
 
   document.getElementById('btnAdmin').onclick = () => openOv('adminOverlay');
   document.getElementById('adminLoginBtn').onclick = () => {
-    if(document.getElementById('adminPass').value === '12347'){
+    if (document.getElementById('adminPass').value === '12347') {
       G.admin.unlocked = true; document.getElementById('adminLogin').style.display = 'none'; document.getElementById('adminContent').style.display = 'block';
     } else document.getElementById('adminErr').textContent = 'Неверный пароль';
   };
@@ -801,25 +934,25 @@ function initControls(){
 
   addEventListener('keydown', e => {
     G.keys[e.code] = true;
-    if(e.code === 'KeyR') reload();
-    if(e.code === 'KeyB') toggleBuildMode();
-    if(e.code === 'Digit1') { G.activeSlot = 0; renderHotbar(); updateWeapon(); }
-    if(e.code === 'Digit2') { G.activeSlot = 1; renderHotbar(); updateWeapon(); }
-    if(e.code === 'Digit3') { G.activeSlot = 2; renderHotbar(); updateWeapon(); }
-    if(e.code === 'Digit4') { G.activeSlot = 3; renderHotbar(); updateWeapon(); }
+    if (e.code === 'KeyR') reload();
+    if (e.code === 'KeyB') toggleBuildMode();
+    if (e.code === 'Digit1') { G.activeSlot = 0; renderHotbar(); updateWeapon(); }
+    if (e.code === 'Digit2') { G.activeSlot = 1; renderHotbar(); updateWeapon(); }
+    if (e.code === 'Digit3') { G.activeSlot = 2; renderHotbar(); updateWeapon(); }
+    if (e.code === 'Digit4') { G.activeSlot = 3; renderHotbar(); updateWeapon(); }
   });
   addEventListener('keyup', e => G.keys[e.code] = false);
 }
 
-function renderCraft(){
+function renderCraft() {
   const list = document.getElementById('craftList'); list.innerHTML = '';
   RECIPES.forEach(r => {
-    const def = ITEMS[r.id]; if(!def) return;
+    const def = ITEMS[r.id]; if (!def) return;
     const can = G.admin.freeCraft || hasRes(r.cost);
     const row = document.createElement('div'); row.className = 'craft-row';
-    row.innerHTML = `<div class="ico">${def.ico}</div><div class="info"><div class="nm">${def.name}</div><div class="cost">${Object.entries(r.cost).map(([k,v]) => `<span>${ITEMS[k].ico}${v}</span>`).join(' ')}</div></div>`;
+    row.innerHTML = `<div class="ico">${def.ico}</div><div class="info"><div class="nm">${def.name}</div><div class="cost">${Object.entries(r.cost).map(([k, v]) => `<span>${ITEMS[k].ico}${v}</span>`).join(' ')}</div></div>`;
     const btn = document.createElement('button'); btn.textContent = 'Крафт'; btn.disabled = !can;
-    btn.onclick = () => { if(!can) return; if(!G.admin.freeCraft) payRes(r.cost); addItem(r.id, r.cnt || 1); playSound('build'); };
+    btn.onclick = () => { if (!can) return; if (!G.admin.freeCraft) payRes(r.cost); addItem(r.id, r.cnt || 1); playSFX(SFX.shot, 0.1); };
     row.appendChild(btn); list.appendChild(row);
   });
 }
@@ -832,22 +965,21 @@ function addChat(n, t) {
   setTimeout(() => e.remove(), 8000);
 }
 
-function startGame(){
+function startGame() {
   G.state = 'game';
   document.getElementById('menu').style.display = 'none';
   document.getElementById('game').style.display = 'block';
   document.getElementById('loading').style.display = 'flex';
 
   setTimeout(() => {
-    if(!G.renderer) initThree();
+    if (!G.renderer) initThree();
     
-    // Сначала загружаем модели, потом генерируем мир
     preloadModels(() => {
       generateWorld();
-      if(G.inventory.length === 0){
+      if (G.inventory.length === 0) {
         addItem('wood', 500); addItem('stone', 300); addItem('metal', 100);
-        addItem('ak47', 1); addItem('ammo', 90); addItem('hatchet', 1);
-        G.hotbar[0] = 'ak47'; G.hotbar[1] = 'hatchet'; renderHotbar(); updateWeapon();
+        addItem('ak47', 1); addItem('ammo', 90); addItem('hatchet', 1); addItem('bow', 1);
+        G.hotbar[0] = 'ak47'; G.hotbar[1] = 'hatchet'; G.hotbar[2] = 'bow'; renderHotbar(); updateWeapon();
       }
       initControls();
       addChat('Сервер', 'Добро пожаловать на VEX 3D!');
@@ -858,7 +990,7 @@ function startGame(){
 }
 
 document.getElementById('serverOffline').onclick = startGame;
-addEventListener('resize', () => { if(G.renderer) { G.camera.aspect = innerWidth/innerHeight; G.camera.updateProjectionMatrix(); G.renderer.setSize(innerWidth, innerHeight); } });
+addEventListener('resize', () => { if (G.renderer) { G.camera.aspect = innerWidth / innerHeight; G.camera.updateProjectionMatrix(); G.renderer.setSize(innerWidth, innerHeight); } });
 renderHotbar();
 </script>
 </body>
